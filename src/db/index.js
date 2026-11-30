@@ -42,7 +42,8 @@ const DEFAULT_GUILD = () => ({
     track_achievements: 1,
     track_clues:        1,
     min_level_notify:   30,  // ignore level-ups below this level
-    min_boss_kc_notify: 5,   // ignore boss KC below this threshold
+    min_boss_kc_notify: 5,   // ignore boss KC gains below this threshold
+    min_clue_notify:    5,   // ignore clue gains below this threshold
     cooldown_hours:     0,   // min hours between any notifications per player (0 = off)
   },
   guild_admins:      [],
@@ -281,11 +282,12 @@ export const queries = {
   },
 
   setSpamFilter: {
-    run(guild_id, { min_level_notify, min_boss_kc_notify, cooldown_hours }) {
+    run(guild_id, { min_level_notify, min_boss_kc_notify, min_clue_notify, cooldown_hours }) {
       mutateGuild(guild_id, g => {
         if (!g.tracking_options) g.tracking_options = {};
         if (min_level_notify   !== undefined) g.tracking_options.min_level_notify   = min_level_notify;
         if (min_boss_kc_notify !== undefined) g.tracking_options.min_boss_kc_notify = min_boss_kc_notify;
+        if (min_clue_notify    !== undefined) g.tracking_options.min_clue_notify    = min_clue_notify;
         if (cooldown_hours     !== undefined) g.tracking_options.cooldown_hours     = cooldown_hours;
       });
     },
@@ -411,6 +413,7 @@ export function getEffectiveOptions(guildId) {
     track_clues:        1,
     min_level_notify:   30,
     min_boss_kc_notify: 5,
+    min_clue_notify:    5,
     cooldown_hours:     0,
     ...stored,
   };

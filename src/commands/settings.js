@@ -10,6 +10,7 @@ import {
   ButtonStyle,
   ChannelSelectMenuBuilder,
   ChannelType,
+  StringSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -33,6 +34,22 @@ const CATEGORY_NAMES = {
   clues: 'Clue scrolls',
 };
 
+/** Ready-made spam-filter configurations for the interactive panel. */
+export const SPAM_PRESETS = {
+  off: {
+    label: 'Off — notify everything',
+    values: { min_level_notify: 0, min_boss_kc_notify: 0, min_clue_notify: 0, cooldown_hours: 0 },
+  },
+  balanced: {
+    label: 'Balanced — defaults (recommended)',
+    values: { min_level_notify: 30, min_boss_kc_notify: 5, min_clue_notify: 5, cooldown_hours: 0 },
+  },
+  strict: {
+    label: 'Strict — only big gains',
+    values: { min_level_notify: 50, min_boss_kc_notify: 50, min_clue_notify: 25, cooldown_hours: 1 },
+  },
+};
+
 export default {
   data: new SlashCommandBuilder()
     .setName('settings')
@@ -50,12 +67,28 @@ export async function handleSettingsInteraction(interaction) {
   if (interaction.isModalSubmit?.() && interaction.customId === 'settings:spam:submit') {
     return handleSpamModal(interaction);
   }
-  if (!interaction.isMessageComponent?.() || !interaction.customId.startsWith('settings:')) return false;
+  if (!interaction.isMessageComponent?.() || !/^(settings|filter):/.test(interaction.customId)) return false;
 
   const { customId } = interaction;
-  if (customId === 'settings:spam') {
+  if (customId === 'settings:spam' || customId === 'filter:edit') {
     if (!isAdmin(interaction)) return deny(interaction);
     await interaction.showModal(buildSpamModal(interaction.guildId));
+    return true;
+  }
+
+  if (customId === 'filter:home') {
+    if (!isAdmin(interaction)) return deny(interaction);
+    await interaction.update(buildFilterMessage(interaction));
+    return true;
+  }
+
+  if (customId === 'filter:preset') {
+    if (!isAdmin(interaction)) return deny(interaction);
+    const preset = SPAM_PRESETS[interaction.values?.[0]];
+    if (!preset) return false;
+
+    queries.setSpamFilter.run(interaction.guildId, preset.values);
+    await interaction.update(buildFilterMessage(interaction));
     return true;
   }
 
@@ -138,7 +171,7 @@ function buildSettingsMessage(interaction) {
       },
       {
         name: '🧹 Spam filter',
-        value: `Level threshold: **${opts.min_level_notify}**\nBoss KC threshold: **${opts.min_boss_kc_notify}**\nCooldown: **${opts.cooldown_hours ? `${opts.cooldown_hours}h` : 'Off'}**`,
+        value: `Level: **${opts.min_level_notify}+**\nBoss KC gained: **${opts.min_boss_kc_notify}+**\nClues gained: **${opts.min_clue_notify}+**\nCooldown: **${opts.cooldown_hours ? `${opts.cooldown_hours}h` : 'Off'}**`,
         inline: true,
       },
       {
@@ -175,10 +208,87 @@ function buildSettingsComponents(opts) {
     ),
   );
   const actions = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('settings:spam').setLabel('Edit spam filter').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('filter:home').setLabel('Filtering panel').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('settings:spam').setLabel('Edit thresholds').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('settings:admins').setLabel('View admin access').setStyle(ButtonStyle.Secondary),
   );
   return [channelRow, toggles, actions];
+}
+
+/**
+ * Interactive spam-filter dashboard.
+ *
+ * Shows every threshold in plain language, offers ready-made presets, category
+ * toggles, and a modal for fine-grained values. Exported so /spamfilter can
+ * open the exact same screen.
+ */
+export function buildFilterMessage(interaction) {
+  const guildId = interaction.guildId;
+  const opts = getEffectiveOptions(guildId);
+  const status = (value) => value ? '✅ On' : '⏸️ Off';
+
+  const embed = new EmbedBuilder()
+    .setColor(COLORS.nameChange)
+    .setTitle('🧹 Notification filtering')
+    .setDescription(
+      `**${interaction.guild?.name ?? 'Server'}** — choose a preset, toggle a category, or edit the exact numbers.\n\n` +
+      'Thresholds apply to every tracked player in this server. Level 99s, milestones and name changes are always posted.',
+    )
+    .addFields(
+      {
+        name: '📊 Thresholds',
+        value: [
+          `Level ups: level **${opts.min_level_notify}+**`,
+          `Boss KC: **${opts.min_boss_kc_notify}+** gained per check`,
+          `Clue scrolls: **${opts.min_clue_notify}+** gained per check`,
+          `Achievements: always posted when unlocked`,
+        ].join('\n'),
+        inline: true,
+      },
+      {
+        name: '⏱️ Cooldown',
+        value: opts.cooldown_hours
+          ? `**${opts.cooldown_hours}h** between notification bursts per player`
+          : '**Off** — no cooldown between notifications',
+        inline: true,
+      },
+      {
+        name: '🔔 Categories',
+        value: Object.entries(CATEGORY_MAP)
+          .map(([key, column]) => `${status(opts[column])} **${CATEGORY_NAMES[key]}**`)
+          .join('\n'),
+        inline: true,
+      },
+    )
+    .setFooter({ text: '0 = notify for every change. Changes apply to the next tracker check.' });
+
+  const presetRow = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('filter:preset')
+      .setPlaceholder('Apply a quick preset…')
+      .addOptions(
+        Object.entries(SPAM_PRESETS).map(([value, preset]) => ({
+          label: preset.label,
+          value,
+        })),
+      ),
+  );
+
+  const toggleRow = new ActionRowBuilder().addComponents(
+    ...Object.entries(CATEGORY_MAP).map(([key, column]) =>
+      new ButtonBuilder()
+        .setCustomId(`settings:toggle:${key}`)
+        .setLabel(`${CATEGORY_NAMES[key]}: ${opts[column] ? 'On' : 'Off'}`)
+        .setStyle(opts[column] ? ButtonStyle.Success : ButtonStyle.Secondary),
+    ),
+  );
+
+  const actions = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('filter:edit').setLabel('Edit exact values').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('settings:home').setLabel('Back to settings').setStyle(ButtonStyle.Secondary),
+  );
+
+  return { content: '', embeds: [embed], components: [presetRow, toggleRow, actions] };
 }
 
 function buildSpamModal(guildId) {
@@ -188,7 +298,8 @@ function buildSpamModal(guildId) {
     .setTitle('Spam filter thresholds')
     .addComponents(
       textInput('min_level', 'Minimum level (0–126)', options.min_level_notify),
-      textInput('min_boss_kc', 'Minimum boss KC (0 or more)', options.min_boss_kc_notify),
+      textInput('min_boss_kc', 'Min boss KC gained per check (0 = all)', options.min_boss_kc_notify),
+      textInput('min_clue', 'Min clues gained per check (0 = all)', options.min_clue_notify),
       textInput('cooldown', 'Cooldown hours (0–168; decimals allowed)', options.cooldown_hours),
     );
 }
@@ -210,11 +321,12 @@ async function handleSpamModal(interaction) {
   const bounds = {
     min_level: { max: 126, key: 'min_level_notify' },
     min_boss_kc: { max: 2_147_483_647, key: 'min_boss_kc_notify' },
+    min_clue: { max: 2_147_483_647, key: 'min_clue_notify' },
     cooldown: { max: 168, key: 'cooldown_hours' },
   };
   const updates = {};
   for (const [field, { max, key }] of Object.entries(bounds)) {
-    const raw = interaction.fields.getTextInputValue(field).trim();
+    const raw = (interaction.fields.getTextInputValue(field) ?? '').trim();
     if (!raw) continue;
     const pattern = field === 'cooldown' ? /^\d+(?:\.\d+)?$/ : /^\d+$/;
     const value = Number(raw);

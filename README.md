@@ -114,6 +114,28 @@ Never commit `.env`, `data/`, `logs/`, tokens, or production snapshots.
 | `/checkupdate` | Manually trigger updates. |
 | `/help` | Show command help. |
 
+## Spam filtering
+
+Run `/spamfilter` with no options (or press **Filtering panel** in `/settings`)
+to open an interactive dashboard. It shows the current rules, offers quick
+presets (Off / Balanced / Strict), lets you toggle notification categories, and
+opens a modal for exact values. The same values can be set with
+`/spamfilter min_level:… min_boss_kc:… min_clue:… cooldown:…`.
+
+Thresholds are applied per server before any message is posted:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `min_level_notify` | 30 | Only post level-ups at or above this level. `0` = all levels. |
+| `min_boss_kc_notify` | 5 | Only post boss KC when at least this many kills were gained since the last check. `0` = all gains. |
+| `min_clue_notify` | 5 | Only post clue completions when at least this many clues were gained since the last check. `0` = all gains. |
+| `cooldown_hours` | 0 | Minimum hours between notification bursts per player. `0` = off. |
+
+Boss KC and clues are filtered on the **gain per check**, not the running
+total. This is what stops a high-KC player from posting a message on every
+poll for a single kill. Level 99s, total-level/KC milestones, and name changes
+always fire regardless of thresholds and cooldown.
+
 ## HTTP Endpoints
 
 The bot starts an Express server from `src/http/server.js`.

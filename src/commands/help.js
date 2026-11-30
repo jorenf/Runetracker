@@ -33,7 +33,8 @@ const COMMANDS = [
   {
     category: '📋 Info',
     items: [
-      { name: '/settings',            desc: 'View and manage server settings: channel, notifications, spam filter, and admins.' },
+      { name: '/settings',            desc: 'Open the server settings dashboard, including the interactive filtering panel.' },
+      { name: '/spamfilter',          desc: 'Interactive spam-filter panel: presets, thresholds and cooldown. *(Admin)*' },
       { name: '/lookup <username>',   desc: 'Quick OSRS hiscores overview, with Wise Old Man fallback.' },
     ],
   },

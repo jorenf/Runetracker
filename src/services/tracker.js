@@ -153,6 +153,41 @@ export function hasRegularNotifications(opts, changes) {
   );
 }
 
+/** Coerce a stored threshold to a usable non-negative number (0 = no filter). */
+function threshold(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+/**
+ * Apply a guild's spam-filter settings to a set of raw diffs.
+ *
+ * Level notifications are filtered on the *resulting* level (e.g. only post
+ * level 30+). Boss KC and clue notifications are filtered on the amount
+ * *gained since the last check*, because that is what causes spam: a player
+ * sitting at 500 KC still gains 1 KC every few minutes and would otherwise
+ * post a message on every single cycle.
+ *
+ * Achievements are deliberately not threshold-filtered: they are rare, one-off
+ * events. Milestones and name changes bypass this filter in processPlayer().
+ *
+ * @param {object} opts guild tracking options
+ * @param {{levels?:Array, bosses?:Array, clues?:Array, achievements?:Array}} changes
+ * @returns {{levels:Array, bosses:Array, clues:Array, achievements:Array}}
+ */
+export function applySpamFilter(opts, changes) {
+  const minLevel = threshold(opts.min_level_notify ?? 30);
+  const minBoss  = threshold(opts.min_boss_kc_notify ?? 5);
+  const minClue  = threshold(opts.min_clue_notify ?? 5);
+
+  return {
+    levels: (changes.levels ?? []).filter(c => c.newLevel >= minLevel),
+    bosses: (changes.bosses ?? []).filter(c => (c.newKills - c.oldKills) >= minBoss),
+    clues: (changes.clues ?? []).filter(c => (c.newScore - c.oldScore) >= minClue),
+    achievements: changes.achievements ?? [],
+  };
+}
+
 export function hasInitializedSnapshotBaseline(snapshot) {
   return snapshot?.hiscore_baseline_initialized === true
     && snapshot?.hiscore_schema_version === HISCORE_SCHEMA_VERSION;
@@ -360,27 +395,28 @@ async function processPlayer(client, playerRow) {
     const onCooldown   = cooldownMs > 0 && (Date.now() - lastNotified) < cooldownMs;
 
     // ── Per-guild filtered changes ────────────────────────────────────────────
-    const minLevel  = opts.min_level_notify   ?? 30;
-    const minBossKC = opts.min_boss_kc_notify ?? 5;
-
-    // Always post level 99s and milestones regardless of thresholds/cooldown.
-    // Filter regular level changes by min_level_notify.
-    const filteredLevels = levelChanges.filter(c => c.newLevel >= minLevel);
-    const filteredBosses = bossChanges.filter(c => c.newKills >= minBossKC);
+    // Levels use the resulting level, bosses/clues use the gain per check.
+    // Milestones and name changes bypass these thresholds below.
+    const filtered = applySpamFilter(opts, {
+      levels: levelChanges,
+      bosses: bossChanges,
+      clues: clueChanges,
+      achievements: newAchievements,
+    });
 
     if (nameChanged) {
       await notifyNameChange(client, guild_id, username, currentName);
     }
 
     if (!onCooldown) {
-      if (opts.track_levels && filteredLevels.length) {
-        await notifyLevels(client, guild_id, currentName, filteredLevels);
+      if (opts.track_levels && filtered.levels.length) {
+        await notifyLevels(client, guild_id, currentName, filtered.levels);
       }
-      if (opts.track_bosses && filteredBosses.length) {
-        await notifyBosses(client, guild_id, currentName, filteredBosses);
+      if (opts.track_bosses && filtered.bosses.length) {
+        await notifyBosses(client, guild_id, currentName, filtered.bosses);
       }
-      if (opts.track_achievements && newAchievements.length) await notifyAchievements(client, guild_id, currentName, newAchievements);
-      if (opts.track_clues        && clueChanges.length)     await notifyClues(client, guild_id, currentName, clueChanges);
+      if (opts.track_achievements && filtered.achievements.length) await notifyAchievements(client, guild_id, currentName, filtered.achievements);
+      if (opts.track_clues        && filtered.clues.length)        await notifyClues(client, guild_id, currentName, filtered.clues);
     } else {
       logger.debug(`[Tracker] ${currentName} on cooldown for guild ${guild_id} — skipping regular notifications`);
     }
@@ -401,12 +437,7 @@ async function processPlayer(client, playerRow) {
     }
 
     // Update cooldown timestamp if we sent any regular notifications.
-    const sentSomething = !onCooldown && hasRegularNotifications(opts, {
-      levels: filteredLevels,
-      bosses: filteredBosses,
-      achievements: newAchievements,
-      clues: clueChanges,
-    });
+    const sentSomething = !onCooldown && hasRegularNotifications(opts, filtered);
     if (cooldownMs > 0 && sentSomething) {
       queries.setPlayerCooldown.run(guild_id, wom_id, Date.now());
     }
