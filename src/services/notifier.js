@@ -83,10 +83,9 @@ export async function notifyAchievements(client, guildId, displayName, newAchiev
 
 export async function notifyClues(client, guildId, displayName, changes) {
   if (!changes?.length) return;
-  // One embed per clue tier.
-  const embeds = changes.map(c => buildClueEmbed(displayName, c));
-  await sendEmbeds(client, guildId, embeds);
-  logger.info(`[Notifier] Clue scroll sent for ${displayName} in guild ${guildId} (${changes.length} tier(s))`);
+  // All changed tiers are grouped into one rich card instead of one embed per tier.
+  await sendEmbeds(client, guildId, [buildClueEmbed(displayName, changes)]);
+  logger.info(`[Notifier] Clue scroll sent for ${displayName} in guild ${guildId} (${changes.length} tier(s), one card)`);
 }
 
 export async function notifyNameChange(client, guildId, oldName, newName) {

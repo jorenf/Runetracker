@@ -31,13 +31,9 @@ import {
   notifyBossKCMilestone,
 } from './notifier.js';
 import { reconcileAchievements } from './achievements.js';
+import { BOSS_KC_MILESTONES, TOTAL_LEVEL_MILESTONES } from '../utils/embeds.js';
 import logger from '../utils/logger.js';
 
-/** Total level values that trigger a special milestone notification. */
-const TOTAL_LEVEL_MILESTONES = [500, 750, 1000, 1250, 1500, 1750, 2000, 2277];
-
-/** Boss KC values that trigger a milestone notification. */
-const BOSS_KC_MILESTONES = [100, 250, 500, 1000, 2000, 5000, 10000];
 const HISCORE_SCHEMA_VERSION = 2;
 
 const INTERVAL_MS = parseInt(process.env.TRACKER_INTERVAL_MS ?? '300000', 10);
@@ -160,6 +156,17 @@ function threshold(value) {
 }
 
 /**
+ * Total clues gained across all tiers since the last check.
+ * `clue_scrolls_all` is the aggregate of the individual tiers, so prefer it
+ * when present to avoid double-counting (Hard/Elite are subsets of All).
+ */
+export function getClueGain(changes = []) {
+  const aggregate = changes.find(c => c.tier === 'clue_scrolls_all');
+  if (aggregate) return Math.max(0, (aggregate.newScore ?? 0) - (aggregate.oldScore ?? 0));
+  return changes.reduce((sum, c) => sum + Math.max(0, (c.newScore ?? 0) - (c.oldScore ?? 0)), 0);
+}
+
+/**
  * Apply a guild's spam-filter settings to a set of raw diffs.
  *
  * Level notifications are filtered on the *resulting* level (e.g. only post
@@ -179,11 +186,13 @@ export function applySpamFilter(opts, changes) {
   const minLevel = threshold(opts.min_level_notify ?? 30);
   const minBoss  = threshold(opts.min_boss_kc_notify ?? 5);
   const minClue  = threshold(opts.min_clue_notify ?? 5);
+  const clueChanges = changes.clues ?? [];
 
   return {
     levels: (changes.levels ?? []).filter(c => c.newLevel >= minLevel),
     bosses: (changes.bosses ?? []).filter(c => (c.newKills - c.oldKills) >= minBoss),
-    clues: (changes.clues ?? []).filter(c => (c.newScore - c.oldScore) >= minClue),
+    // All tiers pass or fail together so the grouped card stays consistent.
+    clues: getClueGain(clueChanges) >= minClue ? clueChanges : [],
     achievements: changes.achievements ?? [],
   };
 }

@@ -1,6 +1,11 @@
 /**
  * src/utils/embeds.js
- * Compact ScapeBot-style Discord embeds with OSRS Wiki thumbnails.
+ * Rich, card-style Discord embeds with OSRS Wiki thumbnails.
+ *
+ * Every notification uses the same visual template:
+ *   coloured title + one-line summary + progress bar + stat fields + footer.
+ * Discord does not support custom graphics inside embeds, so progress bars are
+ * drawn with block characters (█ / ░) and "pills" are inline embed fields.
  */
 
 import { EmbedBuilder } from 'discord.js';
@@ -9,7 +14,7 @@ import {
 } from './wikicons.js';
 
 // ---------------------------------------------------------------------------
-// Colours
+// Colours and milestones
 // ---------------------------------------------------------------------------
 export const COLORS = {
   skill:       0xffb347,
@@ -22,9 +27,17 @@ export const COLORS = {
   info:        0x95a5a6,
 };
 
+export const BOSS_KC_MILESTONES = [100, 250, 500, 1000, 2000, 5000, 10000];
+export const TOTAL_LEVEL_MILESTONES = [500, 750, 1000, 1250, 1500, 1750, 2000, 2277];
+export const CLUE_MILESTONES = [100, 250, 500, 1000, 2500, 5000, 10000];
+
+const MAX_LEVEL_XP = 13_034_431; // XP required for level 99
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** @param {number} n */
 export function formatNumber(n) {
   if (n == null || n < 0) return '—';
   return Number(n).toLocaleString('en-GB');
@@ -51,13 +64,59 @@ const CLUE_TIER = {
   clue_scrolls_master:   'Master',
 };
 
-/** Base embed – coloured left border + optional thumbnail, no title. */
-function base(color, lines, thumbnailUrl) {
-  const e = new EmbedBuilder()
+function nextMilestone(current, milestones) {
+  return milestones.find(m => current < m) ?? null;
+}
+
+/** Text progress bar, e.g. "████░░░░░░ 40%". */
+function progressBar(current, target) {
+  const pct = target > 0
+    ? Math.max(0, Math.min(100, Math.round((current / target) * 100)))
+    : 0;
+  const filled = Math.round(pct / 10);
+  return `${'█'.repeat(filled)}${'░'.repeat(10 - filled)} ${pct}%`;
+}
+
+/**
+ * Build one consistent notification card.
+ *
+ * @param {object} cfg
+ * @param {number} cfg.color          accent colour / Discord embed colour
+ * @param {string} cfg.title          bold title line
+ * @param {string} cfg.description    one-line summary (markdown allowed)
+ * @param {{name:string,current:number,target:number}} [cfg.progress]
+ * @param {Array<{name:string,value:string}>} [cfg.stats]
+ * @param {string} cfg.footer
+ * @param {string} [cfg.thumbnail]
+ */
+function card({ color, title, description, progress, stats = [], footer, thumbnail }) {
+  const embed = new EmbedBuilder()
     .setColor(color)
-    .setDescription(lines.join('\n'));
-  if (thumbnailUrl) e.setThumbnail(thumbnailUrl);
-  return e;
+    .setTitle(title)
+    .setDescription(description);
+
+  if (thumbnail) embed.setThumbnail(thumbnail);
+
+  if (progress) {
+    embed.addFields({
+      name:  progress.name,
+      value: `${progressBar(progress.current, progress.target)}  ·  **${formatNumber(progress.current)} / ${formatNumber(progress.target)}**`,
+    });
+  }
+
+  for (const stat of stats) {
+    embed.addFields({ name: stat.name, value: stat.value, inline: true });
+  }
+
+  embed.setFooter({ text: footer });
+  return embed;
+}
+
+function progressOrComplete(name, current, milestones) {
+  const target = nextMilestone(current, milestones);
+  return target
+    ? { name, current, target }
+    : { name: 'Completed', current, target: current };
 }
 
 // ---------------------------------------------------------------------------
@@ -65,129 +124,212 @@ function base(color, lines, thumbnailUrl) {
 // ---------------------------------------------------------------------------
 
 /**
- * Level-up embed – ONE embed per skill change.
- * Call once per change; the notifier maps the array.
+ * Level-up card – one per skill change.
  *
  * @param {string} displayName
- * @param {{ skill, oldLevel, newLevel }} change
+ * @param {{skill, oldLevel, newLevel, oldXp, newXp}} change
  */
 export function buildLevelEmbed(displayName, change) {
   const gained = change.newLevel - change.oldLevel;
   const plural = gained === 1 ? 'level' : 'levels';
-  return base(
-    COLORS.skill,
-    [`**${displayName}** has gained **${gained}** ${plural} in **${formatMetricName(change.skill)}** and is now level **${change.newLevel}**`],
-    getSkillIcon(change.skill),
-  );
+  const skill  = formatMetricName(change.skill);
+  const xp     = change.newXp ?? 0;
+
+  return card({
+    color: COLORS.skill,
+    title: `📈 ${skill} · Level ${change.newLevel}`,
+    description: `**${displayName}** gained **${gained}** ${plural} in ${skill} and is now level **${change.newLevel}**.`,
+    progress: { name: 'To level 99', current: xp, target: MAX_LEVEL_XP },
+    stats: [
+      { name: 'Gain', value: `+${gained}` },
+      { name: 'Total XP', value: formatXp(xp) },
+      { name: 'Category', value: 'Level up' },
+    ],
+    footer: `${displayName} · OSRS hiscores`,
+    thumbnail: getSkillIcon(change.skill),
+  });
 }
 
 /**
- * Boss kill embed – grouped per player (ScapeBot style: multiple bosses in one card).
- * "roryhole has completed...\nThe Royal Titans 13 more times...\nTombs of Amascut again..."
+ * Boss kill card – one boss gets a full card; multiple bosses share one card.
  *
  * @param {string} displayName
- * @param {Array<{ boss, oldKills, newKills }>} changes
+ * @param {Array<{boss, oldKills, newKills}>} changes
  */
 export function buildBossEmbed(displayName, changes) {
-  const header = `**${displayName}** has completed…`;
-  const lines  = changes.map(c => {
+  if (changes.length === 1) {
+    const c = changes[0];
     const boss   = formatMetricName(c.boss);
     const gained = c.newKills - c.oldKills;
+
+    return card({
+      color: COLORS.boss,
+      title: `👹 ${boss} · ${formatNumber(c.newKills)} KC`,
+      description: `**${displayName}** reached **${formatNumber(c.newKills)} kills** at ${boss}.`,
+      progress: progressOrComplete('Next KC milestone', c.newKills, BOSS_KC_MILESTONES),
+      stats: [
+        { name: 'Gain this check', value: `+${formatNumber(gained)} KC` },
+        { name: 'Total', value: `${formatNumber(c.newKills)} KC` },
+        { name: 'Category', value: 'Boss kill' },
+      ],
+      footer: `${displayName} · OSRS hiscores`,
+      thumbnail: getBossIcon(c.boss),
+    });
+  }
+
+  const lines = changes.map(c => {
+    const gained = c.newKills - c.oldKills;
     const times  = gained === 1 ? 'again' : `**${gained}** more times`;
-    return `**${boss}** ${times} for a total of **${formatNumber(c.newKills)}**`;
+    return `**${formatMetricName(c.boss)}** ${times} → **${formatNumber(c.newKills)} KC**`;
   });
-  return base(COLORS.boss, [header, ...lines], getBossIcon(changes[0].boss));
+
+  return card({
+    color: COLORS.boss,
+    title: `💀 BOSS KILLS · ${changes.length} bosses`,
+    description: `**${displayName}** has completed…\n${lines.join('\n')}`,
+    stats: changes.slice(0, 8).map(c => ({
+      name:  formatMetricName(c.boss),
+      value: `+${formatNumber(c.newKills - c.oldKills)} → ${formatNumber(c.newKills)} KC`,
+    })),
+    footer: `${displayName} · OSRS hiscores`,
+    thumbnail: getBossIcon(changes[0].boss),
+  });
 }
 
 /**
- * Achievement embed – ONE embed per achievement.
+ * Achievement card.
  *
  * @param {string} displayName
- * @param {{ name, metric, measure, threshold }} achievement
+ * @param {{name, metric, measure, threshold}} achievement
  */
 export function buildAchievementEmbed(displayName, achievement) {
-  return base(
-    COLORS.achievement,
-    [`**${displayName}** has unlocked: **${achievement.name}**`],
-  );
+  return card({
+    color: COLORS.achievement,
+    title: `🏅 ACHIEVEMENT · ${achievement.name}`,
+    description: `**${displayName}** unlocked **${achievement.name}**.`,
+    stats: [
+      { name: 'Category', value: 'Achievement' },
+      { name: 'Metric', value: achievement.metric ? formatMetricName(achievement.metric) : 'WOM' },
+    ],
+    footer: `${displayName} · Wise Old Man`,
+  });
 }
 
 /**
- * Clue scroll embed – ONE embed per tier.
+ * Clue card – ALL changed tiers are grouped into a single card.
+ *
+ * `clue_scrolls_all` is the aggregate of the individual tiers, so it is used
+ * for the headline numbers while the specific tiers become stat fields.
  *
  * @param {string} displayName
- * @param {{ tier, oldScore, newScore }} change
+ * @param {Array<{tier, oldScore, newScore}>} changes
  */
-export function buildClueEmbed(displayName, change) {
-  const tier   = CLUE_TIER[change.tier] ?? formatMetricName(change.tier);
-  const gained = change.newScore - change.oldScore;
-  const qty    = gained === 1 ? 'another' : `**${gained}** more`;
-  const noun   = gained === 1 ? 'clue' : 'clues';
-  return base(
-    COLORS.clue,
-    [`**${displayName}** has completed ${qty} **${tier}** ${noun} for a total of **${formatNumber(change.newScore)}**`],
-    getClueIcon(change.tier),
-  );
+export function buildClueEmbed(displayName, changes) {
+  const aggregate = changes.find(c => c.tier === 'clue_scrolls_all');
+  const tiers = changes.filter(c => c.tier !== 'clue_scrolls_all');
+  const gained = aggregate
+    ? aggregate.newScore - aggregate.oldScore
+    : tiers.reduce((sum, c) => sum + (c.newScore - c.oldScore), 0);
+  const total = aggregate
+    ? aggregate.newScore
+    : tiers.reduce((sum, c) => sum + c.newScore, 0);
+
+  const breakdown = tiers.length
+    ? ` (${tiers.map(c => `**${formatNumber(c.newScore - c.oldScore)}** ${CLUE_TIER[c.tier] ?? formatMetricName(c.tier)}`).join(', ')})`
+    : '';
+
+  return card({
+    color: COLORS.clue,
+    title: gained === 1 ? '🗺️ CLUE COMPLETED' : '🗺️ CLUE SCROLL BURST',
+    description: `**${displayName}** completed **${formatNumber(gained)} clues**${breakdown}.`,
+    progress: progressOrComplete('Next clue milestone', total, CLUE_MILESTONES),
+    stats: [
+      ...tiers.slice(0, 6).map(c => ({
+        name:  CLUE_TIER[c.tier] ?? formatMetricName(c.tier),
+        value: `+${formatNumber(c.newScore - c.oldScore)}`,
+      })),
+      { name: 'Total clues', value: formatNumber(total) },
+    ],
+    footer: `${displayName} · Clue scrolls`,
+    thumbnail: getClueIcon(aggregate?.tier ?? tiers[0]?.tier ?? 'clue_scrolls_all'),
+  });
 }
 
 /**
- * Username change embed.
+ * Username change card.
  */
 export function buildNameChangeEmbed(oldName, newName) {
-  return base(COLORS.nameChange, [
-    `✏️ **${oldName}** has changed their name to **${newName}** – tracking updated automatically.`,
-  ]);
+  return card({
+    color: COLORS.nameChange,
+    title: '✏️ NAME CHANGE',
+    description: `**${oldName}** is now known as **${newName}**. Tracking continues under the same account.`,
+    stats: [{ name: 'Type', value: 'Identity update' }],
+    footer: 'Wise Old Man · Player ID',
+  });
 }
 
 // ---------------------------------------------------------------------------
-// Milestone embeds
+// Milestone cards (always posted, even when the spam filter is strict)
 // ---------------------------------------------------------------------------
 
-/**
- * Level 99 milestone – visually distinct from regular level-ups.
- */
+/** Level 99 milestone. */
 export function buildLevel99Embed(displayName, skill) {
-  return new EmbedBuilder()
-    .setColor(COLORS.milestone)
-    .setTitle(`🎉 LEVEL 99 – ${formatMetricName(skill)}!`)
-    .setDescription(`**${displayName}** has achieved level **99** in **${formatMetricName(skill)}**! Congratulations! 🎊`)
-    .setThumbnail(getSkillIcon(skill));
+  const name = formatMetricName(skill);
+  return card({
+    color: COLORS.milestone,
+    title: `🎉 LEVEL 99 · ${name}`,
+    description: `**${displayName}** reached level **99** in ${name}. Maximum level! 🏆`,
+    progress: { name: 'Skill level', current: 99, target: 99 },
+    stats: [
+      { name: '✨ Milestone', value: 'Level 99' },
+      { name: 'Filter', value: 'Always posted' },
+    ],
+    footer: `${displayName} · OSRS hiscores`,
+    thumbnail: getSkillIcon(skill),
+  });
 }
 
-/**
- * Total level milestone (500 / 750 / 1000 / 1250 / 1500 / 1750 / 2000 / 2277).
- */
+/** Total level milestone (500 / 750 / … / 2277). */
 export function buildTotalLevelEmbed(displayName, totalLevel) {
   const isMax = totalLevel >= 2277;
-  return new EmbedBuilder()
-    .setColor(COLORS.milestone)
-    .setTitle(isMax ? '👑 MAX TOTAL LEVEL!' : `⭐ Total Level ${totalLevel}!`)
-    .setDescription(
-      isMax
-        ? `**${displayName}** has achieved the maximum total level of **2277**! MAXED OUT! 🏆`
-        : `**${displayName}** has reached a total level of **${totalLevel}**! 🎯`,
-    )
-    .setThumbnail(getSkillIcon('overall'));
+  return card({
+    color: COLORS.milestone,
+    title: isMax ? '👑 MAX TOTAL LEVEL' : `⭐ ${formatNumber(totalLevel)} TOTAL LEVEL`,
+    description: isMax
+      ? `**${displayName}** reached the maximum total level of **2277**. Maxed! 🏆`
+      : `**${displayName}** reached a total level of **${formatNumber(totalLevel)}**. 🎯`,
+    progress: progressOrComplete('Next total level', totalLevel, TOTAL_LEVEL_MILESTONES),
+    stats: [
+      { name: '✨ Milestone', value: 'Total level' },
+      { name: 'Filter', value: 'Always posted' },
+    ],
+    footer: `${displayName} · OSRS hiscores`,
+    thumbnail: getSkillIcon('overall'),
+  });
 }
 
-/**
- * Boss KC milestone (100 / 250 / 500 / 1000 / 2000 / 5000 / 10000).
- */
+/** Boss KC milestone (100 / 250 / …). */
 export function buildBossKCMilestoneEmbed(displayName, boss, kc) {
-  return new EmbedBuilder()
-    .setColor(COLORS.milestone)
-    .setTitle(`💀 ${formatNumber(kc)} KC – ${formatMetricName(boss)}`)
-    .setDescription(`**${displayName}** has reached **${formatNumber(kc)}** kills at **${formatMetricName(boss)}**! 🏆`)
-    .setThumbnail(getBossIcon(boss));
+  const name = formatMetricName(boss);
+  return card({
+    color: COLORS.milestone,
+    title: `💀 ${formatNumber(kc)} KC · ${name}`,
+    description: `**${displayName}** reached **${formatNumber(kc)} kills** at ${name}. 🏆`,
+    progress: progressOrComplete('Next KC milestone', kc, BOSS_KC_MILESTONES),
+    stats: [
+      { name: '✨ Milestone', value: `${formatNumber(kc)} KC` },
+      { name: 'Filter', value: 'Always posted' },
+    ],
+    footer: `${displayName} · OSRS hiscores`,
+    thumbnail: getBossIcon(boss),
+  });
 }
 
 // ---------------------------------------------------------------------------
-// Weekly XP leaderboard
+// Weekly leaderboard (unchanged layout)
 // ---------------------------------------------------------------------------
 
-/**
- * Header embed for the weekly leaderboard post.
- */
+/** Header embed for the weekly leaderboard post. */
 export function buildWeeklyHeaderEmbed() {
   return new EmbedBuilder()
     .setColor(COLORS.weekly)
@@ -195,13 +337,7 @@ export function buildWeeklyHeaderEmbed() {
     .setTimestamp();
 }
 
-/**
- * One embed per player in the weekly leaderboard.
- * Matches the ScapeBot screenshot layout.
- *
- * @param {{ username:string, xp:number }} player
- * @param {number} rank  0-indexed
- */
+/** One embed per player in the weekly leaderboard. */
 export function buildWeeklyPlayerEmbed(player, rank) {
   return new EmbedBuilder()
     .setColor(COLORS.weekly)

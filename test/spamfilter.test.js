@@ -45,18 +45,33 @@ test('boss KC threshold filters on the gain per check, not the running total', (
   assert.deepEqual(filtered.bosses, [input.bosses[1]]);
 });
 
-test('clue gains are filtered by the clue threshold', () => {
+test('clue tiers pass or fail together based on the total gain', () => {
   const opts = { min_level_notify: 30, min_boss_kc_notify: 5, min_clue_notify: 5 };
   const input = {
     ...changes,
     clues: [
-      { tier: 'clue_scrolls_all', oldScore: 780, newScore: 783 }, // 3 → ignored
-      { tier: 'clue_scrolls_hard', oldScore: 173, newScore: 178 }, // 5 → posted
+      { tier: 'clue_scrolls_all', oldScore: 780, newScore: 792 }, // 12 gained in total
+      { tier: 'clue_scrolls_hard', oldScore: 173, newScore: 181 }, // 8 of them Hard
+      { tier: 'clue_scrolls_elite', oldScore: 84, newScore: 88 }, // 4 of them Elite
     ],
   };
 
   const filtered = applySpamFilter(opts, input);
-  assert.deepEqual(filtered.clues, [input.clues[1]]);
+  assert.deepEqual(filtered.clues, input.clues);
+});
+
+test('a small clue burst is filtered out completely', () => {
+  const filtered = applySpamFilter(
+    { min_level_notify: 30, min_boss_kc_notify: 5, min_clue_notify: 5 },
+    {
+      ...changes,
+      clues: [
+        { tier: 'clue_scrolls_all', oldScore: 780, newScore: 783 }, // only 3 gained
+        { tier: 'clue_scrolls_hard', oldScore: 173, newScore: 175 },
+      ],
+    },
+  );
+  assert.deepEqual(filtered.clues, []);
 });
 
 test('a threshold of zero disables filtering for that category', () => {
