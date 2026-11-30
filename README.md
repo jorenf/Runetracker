@@ -112,6 +112,7 @@ Never commit `.env`, `data/`, `logs/`, tokens, or production snapshots.
 | `/status` | Show tracker status and snapshot times. |
 | `/settings` | Interactive server settings dashboard. |
 | `/checkupdate` | Manually trigger updates. |
+| `/testnotify` | Preview notification cards with sample data (add `to_channel:true` to post them publicly). |
 | `/help` | Show command help. |
 
 ## Spam filtering

@@ -114,6 +114,8 @@ export const BOSS_ICON = {
   scurrius:                `${W}/Scurrius.png`,
   sol_heredit:             `${W}/Sol_Heredit.png`,
   lunar_chests:            `${W}/Lunar_chest.png`,
+  brutus:                  `${W}/Brutus.png`,
+  demonic_brutus:          `${W}/Demonic_Brutus.png`,
 };
 
 // ---------------------------------------------------------------------------

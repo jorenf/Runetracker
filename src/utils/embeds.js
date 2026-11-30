@@ -68,17 +68,12 @@ function nextMilestone(current, milestones) {
   return milestones.find(m => current < m) ?? null;
 }
 
-/** Text progress bar, e.g. "████░░░░░░ 40%". */
-function progressBar(current, target) {
-  const pct = target > 0
-    ? Math.max(0, Math.min(100, Math.round((current / target) * 100)))
-    : 0;
-  const filled = Math.round(pct / 10);
-  return `${'█'.repeat(filled)}${'░'.repeat(10 - filled)} ${pct}%`;
-}
-
 /**
  * Build one consistent notification card.
+ *
+ * Discord renders block characters (█ / ░) as plain white glyphs, so progress
+ * is shown as a clean "current / target · percentage" line instead of a fake
+ * graphical bar.
  *
  * @param {object} cfg
  * @param {number} cfg.color          accent colour / Discord embed colour
@@ -98,9 +93,12 @@ function card({ color, title, description, progress, stats = [], footer, thumbna
   if (thumbnail) embed.setThumbnail(thumbnail);
 
   if (progress) {
+    const pct = progress.target > 0
+      ? Math.max(0, Math.min(100, Math.round((progress.current / progress.target) * 100)))
+      : 100;
     embed.addFields({
       name:  progress.name,
-      value: `${progressBar(progress.current, progress.target)}  ·  **${formatNumber(progress.current)} / ${formatNumber(progress.target)}**`,
+      value: `**${formatNumber(progress.current)} / ${formatNumber(progress.target)}** · ${pct}%`,
     });
   }
 
@@ -141,9 +139,8 @@ export function buildLevelEmbed(displayName, change) {
     description: `**${displayName}** gained **${gained}** ${plural} in ${skill} and is now level **${change.newLevel}**.`,
     progress: { name: 'To level 99', current: xp, target: MAX_LEVEL_XP },
     stats: [
-      { name: 'Gain', value: `+${gained}` },
-      { name: 'Total XP', value: formatXp(xp) },
-      { name: 'Category', value: 'Level up' },
+      { name: '📈 Gain', value: `+${gained}` },
+      { name: '✨ XP', value: formatXp(xp) },
     ],
     footer: `${displayName} · OSRS hiscores`,
     thumbnail: getSkillIcon(change.skill),
@@ -164,13 +161,12 @@ export function buildBossEmbed(displayName, changes) {
 
     return card({
       color: COLORS.boss,
-      title: `👹 ${boss} · ${formatNumber(c.newKills)} KC`,
-      description: `**${displayName}** reached **${formatNumber(c.newKills)} kills** at ${boss}.`,
+      title: `💀 ${boss} · ${formatNumber(c.newKills)} KC`,
+      description: `**${displayName}** got **${formatNumber(gained)} more ${gained === 1 ? 'kill' : 'kills'}** at ${boss} — now at **${formatNumber(c.newKills)} KC**.`,
       progress: progressOrComplete('Next KC milestone', c.newKills, BOSS_KC_MILESTONES),
       stats: [
-        { name: 'Gain this check', value: `+${formatNumber(gained)} KC` },
-        { name: 'Total', value: `${formatNumber(c.newKills)} KC` },
-        { name: 'Category', value: 'Boss kill' },
+        { name: '📈 Gain', value: `+${formatNumber(gained)} KC` },
+        { name: '🎯 Total', value: `${formatNumber(c.newKills)} KC` },
       ],
       footer: `${displayName} · OSRS hiscores`,
       thumbnail: getBossIcon(c.boss),
@@ -208,8 +204,8 @@ export function buildAchievementEmbed(displayName, achievement) {
     title: `🏅 ACHIEVEMENT · ${achievement.name}`,
     description: `**${displayName}** unlocked **${achievement.name}**.`,
     stats: [
-      { name: 'Category', value: 'Achievement' },
-      { name: 'Metric', value: achievement.metric ? formatMetricName(achievement.metric) : 'WOM' },
+      { name: '🏅 Type', value: 'Achievement' },
+      { name: '📊 Source', value: achievement.metric ? formatMetricName(achievement.metric) : 'WOM' },
     ],
     footer: `${displayName} · Wise Old Man`,
   });
@@ -248,7 +244,7 @@ export function buildClueEmbed(displayName, changes) {
         name:  CLUE_TIER[c.tier] ?? formatMetricName(c.tier),
         value: `+${formatNumber(c.newScore - c.oldScore)}`,
       })),
-      { name: 'Total clues', value: formatNumber(total) },
+      { name: '🎯 Total', value: formatNumber(total) },
     ],
     footer: `${displayName} · Clue scrolls`,
     thumbnail: getClueIcon(aggregate?.tier ?? tiers[0]?.tier ?? 'clue_scrolls_all'),
@@ -263,7 +259,7 @@ export function buildNameChangeEmbed(oldName, newName) {
     color: COLORS.nameChange,
     title: '✏️ NAME CHANGE',
     description: `**${oldName}** is now known as **${newName}**. Tracking continues under the same account.`,
-    stats: [{ name: 'Type', value: 'Identity update' }],
+    stats: [{ name: '✏️ Type', value: 'Identity update' }],
     footer: 'Wise Old Man · Player ID',
   });
 }
@@ -282,7 +278,7 @@ export function buildLevel99Embed(displayName, skill) {
     progress: { name: 'Skill level', current: 99, target: 99 },
     stats: [
       { name: '✨ Milestone', value: 'Level 99' },
-      { name: 'Filter', value: 'Always posted' },
+      { name: '📢 Posted', value: 'Always' },
     ],
     footer: `${displayName} · OSRS hiscores`,
     thumbnail: getSkillIcon(skill),
@@ -301,7 +297,7 @@ export function buildTotalLevelEmbed(displayName, totalLevel) {
     progress: progressOrComplete('Next total level', totalLevel, TOTAL_LEVEL_MILESTONES),
     stats: [
       { name: '✨ Milestone', value: 'Total level' },
-      { name: 'Filter', value: 'Always posted' },
+      { name: '📢 Posted', value: 'Always' },
     ],
     footer: `${displayName} · OSRS hiscores`,
     thumbnail: getSkillIcon('overall'),
@@ -318,7 +314,7 @@ export function buildBossKCMilestoneEmbed(displayName, boss, kc) {
     progress: progressOrComplete('Next KC milestone', kc, BOSS_KC_MILESTONES),
     stats: [
       { name: '✨ Milestone', value: `${formatNumber(kc)} KC` },
-      { name: 'Filter', value: 'Always posted' },
+      { name: '📢 Posted', value: 'Always' },
     ],
     footer: `${displayName} · OSRS hiscores`,
     thumbnail: getBossIcon(boss),

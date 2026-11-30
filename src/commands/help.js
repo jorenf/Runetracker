@@ -45,6 +45,7 @@ const COMMANDS = [
       { name: '/status',              desc: 'Show tracker cycle status and last-update time per player. *(Admin)*' },
       { name: '/checkupdate',         desc: 'Force-refresh all tracked players immediately. *(Admin)*' },
       { name: '/checkupdate <username>', desc: 'Force-refresh one specific player and see what changed. *(Admin)*' },
+      { name: '/testnotify',          desc: 'Preview sample notification cards without having to earn KC. *(Admin)*' },
       { name: '/weeklytop',           desc: 'Post the biggest XP earners of the last week. Also auto-posts every Monday. *(Admin)*' },
     ],
   },

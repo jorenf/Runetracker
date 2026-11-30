@@ -29,8 +29,9 @@ test('clue tiers are grouped into one card with progress and per-tier stats', ()
   assert.match(json.description, /Elite/);
 
   const fields = Object.fromEntries(json.fields.map(f => [f.name, f.value]));
-  assert.match(fields['Next clue milestone'], /[█░]+/);
+  assert.doesNotMatch(fields['Next clue milestone'], /[█░]/);
   assert.match(fields['Next clue milestone'], /792 \/ 1,000/);
+  assert.match(fields['Next clue milestone'], /79%/);
   assert.equal(fields.Hard, '+8');
   assert.equal(fields.Elite, '+4');
 });
@@ -41,7 +42,7 @@ test('a single boss gets a full progress card', () => {
   const fields = Object.fromEntries(json.fields.map(f => [f.name, f.value]));
   assert.match(fields['Next KC milestone'], /40%/);
   assert.match(fields['Next KC milestone'], /100 \/ 250/);
-  assert.equal(fields['Gain this check'], '+100 KC');
+  assert.equal(fields['📈 Gain'], '+100 KC');
 });
 
 test('level and milestone cards show a progress bar', () => {
